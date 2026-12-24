@@ -1,59 +1,34 @@
 ---
+# GOAD-Mini, from a bare Windows Server 2019 machine to the lab: one domain
+# (sevenkingdoms.local) on its domain controller, the users, groups and ACLs, the CA, then the
+# lab's security settings and vulnerabilities. Isoloom's controller runs it (isoloom.yml's
+# provision step).
+#
+# Ansible only orchestrates. The work is PowerShell run on the machine (ansible/scripts, one
+# script per phase), from the lab's data (../ad/data/config.json) copied there once.
+# The phases split where Windows must restart:
+#
+#   dc01 (parent_dc)  machine > restart > promote (forest) > restart > dc-dns > settings >
+#                     domain-data > acls* > adcs > adcs-templates*
+# (* in the foreground as the domain admin, as GOAD ran them.) The scripts and tasks are
+# GOAD-Light's (https://github.com/CyberCTF/goad-light), the ones a lab of one DC needs.
 
-# Load datas
-- import_playbook: data.yml
-  vars:
-    data_path: "../ad/{{domain_name}}/data/"
-  tags: 'data'
+- name: Provision the domain controller
+  hosts: domain
+  gather_facts: false
+  vars_files:
+    - "../ad/data/config.json"
+    - vars.yml
+  tasks:
+    - name: Send the scripts and the lab's data
+      ansible.builtin.import_tasks: tasks/payload.yml
 
-# Prepare servers
-- import_playbook: build.yml
-# Add monitoring
-#- import_playbook: elk.yml
+    - name: Provision the machine
+      ansible.builtin.import_tasks: tasks/parent_dc.yml
 
-# --------------------------------------------------------------------
-# VM ready - start insert specific scenario
-# --------------------------------------------------------------------
-# Turn server into DC and load active directory data (users/groups/ou)
-#- import_playbook: ad.yml
-# create main domains, child domain and enroll servers
-
-## AD ----------
-- import_playbook: ad-servers.yml
-- import_playbook: ad-parent_domain.yml
-- import_playbook: ad-child_domain.yml
-- import_playbook: ad-members.yml
-# create the trust relationships
-- import_playbook: ad-trusts.yml
-# import the ad datas : users/groups...
-- import_playbook: ad-data.yml
-# set the GMAS accounts
-- import_playbook: ad-gmsa.yml
-# install LAPS
-- import_playbook: laps.yml
-- import_playbook: localusers.yml
-## MSSQL + IIS  ----------
-# configure servers vulns (done in the middle of ad install to let time before install relations and acl)
-#- import_playbook: servers.yml
-## AD - servers localgroup + rdp + inter domain relations & acl
-# set the rights and the group domains relations
-- import_playbook: ad-relations.yml
-# set adcs
-- import_playbook: adcs.yml
-# set the ACL
-- import_playbook: ad-acl.yml
-
-## SERVERS ---------
-### MSSQL + IIS  ----------
-# configure servers vulns (done in the midle of ad install to let time before install relations and acl)
-- import_playbook: servers.yml
-
-## SECURITY -----
-# --------------------------------------------------------------------
-# specifics security linked to the scenario are here
-- import_playbook: security.yml
-# --------------------------------------------------------------------
-# specifics vulns linked to the scenario are here
-- import_playbook: vulnerabilities.yml
-
-- import_playbook: reboot.yml
+    - name: Turn Defender's real-time scanning back on (the defender_on group)
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          if ((Get-MpPreference).DisableRealtimeMonitoring) { Set-MpPreference -DisableRealtimeMonitoring $false }
+      when: "'defender_on' in group_names"
