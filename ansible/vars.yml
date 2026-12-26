@@ -1,0 +1,18 @@
+---
+# The play's values (main.yml loads them with the lab's config.json).
+goad_root: 'C:\Windows\Temp\goad'
+goad_domain: "{{ lab.hosts[dict_key].domain }}"
+goad_admin: "{{ goad_domain }}\\{{ admin_user }}"
+goad_admin_password: "{{ lab.domains[goad_domain].domain_password }}"
+# After a promotion's restart: AD is running here. Whether the DC advertises itself is the next
+# phase's first wait (Wait-DcAdvertising), which can hurry it along; Get-ADDomain would only sit.
+goad_ready_promoted: "if ((Get-Service NTDS).Status -ne 'Running') { exit 1 }"
+# What only the controller knows, for the scripts: run.json.
+goad_run:
+  host: "{{ dict_key }}"
+  groups: "{{ group_names }}"
+  admin_user: "{{ admin_user }}"
+  dns_forwarder: "{{ dns_server_forwarder }}"
+  dns_ip: "{{ hostvars[dns_domain].ansible_host }}"
+  keyboard_layouts: "{{ keyboard_layouts }}"
+  ips: "{{ dict(groups['domain'] | map('extract', hostvars, 'dict_key') | zip(groups['domain'] | map('extract', hostvars, 'ansible_host'))) }}"
